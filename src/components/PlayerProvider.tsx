@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { PlayerContext, type Repeat } from "../lib/playerContext";
 import type { Song } from "../lib/types";
 import { hideCaptions, loadYouTubeApi, MINIMAL_PLAYER_VARS, YT_STATE, type YTPlayer } from "../lib/youtube";
@@ -104,6 +104,55 @@ export default function PlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     onEnded.current = () => next(true);
   });
+
+  // Media keys use the same queue and shuffle history as the on-screen controls.
+  const onMediaAction = useEffectEvent((action: MediaSessionAction) => {
+    if (!ready.current || !yt.current) return;
+    switch (action) {
+      case "play":
+        if (!everPlayed.current) setExpanded(true);
+        yt.current.playVideo();
+        break;
+      case "pause":
+        yt.current.pauseVideo();
+        break;
+      case "nexttrack":
+        next();
+        break;
+      case "previoustrack":
+        prev();
+        break;
+    }
+  });
+
+  useEffect(() => {
+    const session = navigator.mediaSession;
+    if (!session?.setActionHandler || !current) return;
+
+    const registered: MediaSessionAction[] = [];
+    for (const action of ["play", "pause", "nexttrack", "previoustrack"] as const) {
+      try {
+        session.setActionHandler(action, () => onMediaAction(action));
+        registered.push(action);
+      } catch {
+        // Some browsers support only a subset of the actions.
+      }
+    }
+    if (typeof MediaMetadata !== "undefined") {
+      session.metadata = new MediaMetadata({ title: current.title, artist: current.artist });
+    }
+    return () => {
+      for (const action of registered) session.setActionHandler(action, null);
+      session.metadata = null;
+      session.playbackState = "none";
+    };
+  }, [current]);
+
+  useEffect(() => {
+    if (navigator.mediaSession && current) {
+      navigator.mediaSession.playbackState = playing ? "playing" : "paused";
+    }
+  }, [current, playing]);
 
   // create the player lazily on the first song, then just swap videos
   useEffect(() => {
